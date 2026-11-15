@@ -39,7 +39,7 @@ fn main() {
     var r = compress::gzip_reader();
     var room: u8[512] = [0; 512];
     var back: u8[>..] = [];
-    var q: i64 = 0;
+    var q:    i64     = 0;
     loop {
         let n = min(1000, gz.len - q);
         let used, made, st = compress::gzip_read(r, gz[q..q + n], room);

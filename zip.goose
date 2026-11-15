@@ -44,8 +44,9 @@
 namespace compress;
 
 import std;
-import .flate;
-import .deflate;
+import compress;
+import flate;
+import deflate;
 
 let ZIP_STORE: u16 = 0;
 let ZIP_DEFLATE: u16 = 8;
@@ -366,7 +367,7 @@ fn zip_find_end_sig(b: const u8[:]) -> i64 {
     var i = b.len - 22;
     while i >= 0 {
         if b[i] == 'P' && b[i + 1] == 'K' && b[i + 2] == 5 && b[i + 3] == 6 {
-            let n = b[i + 20] as i64 | (b[i + 21] as i64) << 8;
+            let n = b[i + 20] | (b[i + 21] as i64) << 8;
             if n + 22 + i > b.len { return -1; }
             return i;
         }
@@ -406,7 +407,7 @@ fn zip_read_dir_header(r: ZipReader&, buf: const u8[:], off: i64, e: ZipEntry&) 
     let xlen = get_le16(b, 30) as i64;
     let clen = get_le16(b, 32) as i64;
     e.external_attrs = get_le32(b, 38);
-    e.header_offset = get_le32(b, 42) as i64;
+    e.header_offset = get_le32(b, 42);
     let total = nlen + xlen + clen;
     let rest = r.size - (off + 46);
     if total > 0 && rest <= 0 { return 0, ZIP_ERR_EOF; }
@@ -481,10 +482,10 @@ fn zip_read_dir_header(r: ZipReader&, buf: const u8[:], off: i64, e: ZipEntry&) 
             }
         } else if tag == 0x000d || tag == 0x5855 {
             if f.len < 8 { continue; }
-            modified = zip_time(get_le32(f, 4) as i64);
+            modified = zip_time(get_le32(f, 4));
         } else if tag == 0x5455 {
             if f.len < 5 || (f[0] & 1) == 0 { continue; }
-            modified = zip_time(get_le32(f, 1) as i64);
+            modified = zip_time(get_le32(f, 1));
         }
     }
     let msdos = zip_msdos_time(e.mod_date, e.mod_time);
@@ -540,7 +541,7 @@ fn zip_read_directory(r: ZipReader&, buf: const u8[:], check_paths: bool) -> i64
     r.records = get_le16(b, 10);
     r.dir_size = get_le32(b, 12);
     r.dir_offset = get_le32(b, 16);
-    r.comment_len = get_le16(b, 20) as i64;
+    r.comment_len = get_le16(b, 20);
     r.comment_pos = end_off + 22;
     if r.records == 0xffff || r.dir_size == 0xffffffff || r.dir_offset == 0xffffffff {
         let loc_off = end_off - 20;
@@ -603,9 +604,12 @@ fn zip_read_directory(r: ZipReader&, buf: const u8[:], check_paths: bool) -> i64
     return 0;
 }
 
-// The bytes of an archive span, from the buffer the reader was opened on.
+// The bytes of an archive span, from the buffer the reader was opened on;
+// "" for a span the buffer does not hold (a reader that failed to open,
+// another buffer).
 fn zip_span(r: const ZipReader&, buf: const u8[:], pos: i64, len: i64) -> const u8[:] {
     let p = pos - r.buf_start;
+    if p < 0 || len < 0 || p > buf.len || len > buf.len - p { return ""; }
     return buf[p..p + len];
 }
 
@@ -713,7 +717,7 @@ fn zip_file_start(e: const ZipEntry&, local: const u8[:], name: const u8[:]) -> 
         f.err = ERR_FORMAT;
         return f;
     }
-    f.data_pos = e.header_offset + 30 + (get_le16(local, 26) as i64) + (get_le16(local, 28) as i64);
+    f.data_pos = e.header_offset + 30 + get_le16(local, 26) + get_le16(local, 28);
     f.header_ok = true;
     if f.is_dir {
         if f.usize != 0 { f.err = ERR_FORMAT; f.state = ZF_FAILED; } else { f.state = ZF_DONE; }
@@ -859,16 +863,17 @@ fn zip_file_read_mem(f: ZipFile&, archive: const u8[:], r: const ZipReader&, out
 }
 
 // Appends a file's data to out: 0, or the error (ERR_LIMIT past `limit`
-// bytes, < 0 for none).
+// bytes appended, < 0 for none).
 fn zip_extract(r: const ZipReader&, archive: const u8[:], e: const ZipEntry&, out: u8[>..]&, limit: i64 = -1) -> i64 {
     var f = zip_file_open(r, archive, e);
     if f.err != 0 { return f.err; }
+    let base = out.len;
     loop {
         let start = out.len;
         out.resize(start + 65536, 0);
         let made, st = zip_file_read_mem(f, archive, r, out[start..]);
         out.resize(start + made);
-        if limit >= 0 && out.len > limit { return ERR_LIMIT; }
+        if limit >= 0 && out.len - base > limit { return ERR_LIMIT; }
         if st == STREAM_END { return 0; }
         if st < 0 { return st; }
         if made == 0 { return ERR_TRUNCATED; }
@@ -1259,15 +1264,17 @@ fn zip_copy(w: ZipWriter&, r: const ZipReader&, archive: const u8[:], e: const Z
         compressed_size64: e.compressed_size64, uncompressed_size64: e.uncompressed_size64,
         external_attrs: e.external_attrs,
     };
+    // OpenRaw: the compressed bytes the archive has. Go copies what there
+    // is of them; a file whose data the archive (or the part of it in
+    // memory) does not have whole is refused here, before anything is
+    // written.
+    let dir = zip_is_dir_name(h.name);
+    let p = f.data_pos - r.buf_start;
+    if !dir && (p < 0 || p > archive.len || e.compressed_size64 > ((archive.len - p) as! u64)) { return ERR_TRUNCATED; }
     let e2 = zip_create_raw(w, h, out);
     if e2 != 0 { return e2; }
-    if zip_is_dir_name(h.name) { return 0; }
-    // OpenRaw: the compressed bytes the archive has.
-    let dp = f.data_pos;
-    var n: i64 = 0;
-    if dp >= 0 && dp < r.size { n = min(r.size - dp, min(e.compressed_size64, 0x7fffffffffffffff) as! i64); }
-    let p = dp - r.buf_start;
-    return zip_write(w, archive[p..p + n], out);
+    if dir { return 0; }
+    return zip_write(w, archive[p..p + (e.compressed_size64 as! i64)], out);
 }
 
 // Ends the archive: the last file, the central directory, ZIP64's end

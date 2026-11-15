@@ -24,8 +24,9 @@
 namespace compress;
 
 import std;
-import .flate;
-import .deflate;
+import compress;
+import flate;
+import deflate;
 
 
 let GZ_HEADER: u8 = 0;      // reading a member's header
@@ -119,7 +120,7 @@ fn gzip_header(r: GzipReader&, input: const u8[:]) -> i64, i64 {
                 p++;
             }
             if r.hbuf.len < 2 { return p, 0; }
-            r.xleft = get_le16(r.hbuf, 0) as i64;
+            r.xleft = get_le16(r.hbuf, 0);
             r.hcrc = crc32_update(r.hcrc, r.hbuf);
             r.hbuf.clear();
             r.gh = GH_EXTRA;
@@ -256,15 +257,15 @@ fn gzip_latin1_to_utf8(s: const u8[:], out: u8[>..]&) {
         if c < 0x80 {
             out.push(c);
         } else {
-            out.push((0xc0 | (c >> 6)) as! u8);
-            out.push((0x80 | (c & 0x3f)) as! u8);
+            out.push(0xc0 | (c >> 6));
+            out.push(0x80 | (c & 0x3f));
         }
     }
 }
 
 // Decodes a whole gzip file (every member) and appends it to out: 0, or
-// an error; ERR_LIMIT if the output would pass `limit` bytes (< 0: no
-// limit).
+// an error; ERR_LIMIT if what it appends would pass `limit` bytes (< 0:
+// no limit).
 fn gzip_decode(data: const u8[:], out: u8[>..]&, limit: i64 = -1) -> i64 {
     var r = gzip_reader();
     return gzip_decode_with(r, data, out, limit);
@@ -272,13 +273,14 @@ fn gzip_decode(data: const u8[:], out: u8[>..]&, limit: i64 = -1) -> i64 {
 
 fn gzip_decode_with(r: GzipReader&, data: const u8[:], out: u8[>..]&, limit: i64) -> i64 {
     var p: i64 = 0;
+    let base = out.len;
     loop {
         let start = out.len;
         out.resize(start + 65536, 0);
         let used, made, st = gzip_read(r, data[p..], out[start..]);
         out.resize(start + made);
         p += used;
-        if limit >= 0 && out.len > limit { return ERR_LIMIT; }
+        if limit >= 0 && out.len - base > limit { return ERR_LIMIT; }
         if st < 0 { return st; }
         if p >= data.len && made == 0 { break; }
         if st == STREAM_END && (p >= data.len || !r.multistream) { break; }
@@ -392,8 +394,8 @@ fn gzip_close(w: GzipWriter&, out: u8[>..]&) -> i64 {
         w.err = e;
         return e;
     }
-    put_le32(out, w.crc as u64);
-    put_le32(out, w.size as u64);
+    put_le32(out, w.crc);
+    put_le32(out, w.size);
     return 0;
 }
 
