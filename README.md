@@ -19,7 +19,7 @@ owns, fed as the data comes.
 | `compress.tar` | tar archives (USTAR, PAX, GNU, sparse) | yes | yes |
 
 ```goose
-import compress from "SorinS/compressgoose@v0.7.0";
+import compress from "SorinS/compressgoose@v0.9.1";
 import compress.gzip;
 
 var out: u8[>..] = [];
