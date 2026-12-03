@@ -19,7 +19,7 @@ owns, fed as the data comes.
 | `compress.tar` | tar archives (USTAR, PAX, GNU, sparse) | yes | yes |
 
 ```goose
-import compress from "SorinS/compressgoose@v0.9.8";
+import compress from "SorinS/goose-compress@v0.9.8";
 import compress.gzip;
 
 var out: u8[>..] = [];
@@ -544,6 +544,6 @@ Speed, built native (Apple M-series), 3.1 MB of text:
 
 ## Credits
 
-The inflate began as `http/flate.goose` of gslib.git (and httpgoose.git):
+The inflate began as `http/flate.goose` of gslib.git (and goose-http.git):
 its fixed-size streaming design, gzip header handling, tests and
 differential script.
